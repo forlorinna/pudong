@@ -43,12 +43,19 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -list-avds
       - name: Install R3 clean, then upgrade from R2
         run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb version
+          adb start-server
+          adb devices
           "$ANDROID_HOME/emulator/emulator" -avd check37 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -memory 3072 -cores 2 >/tmp/emu.log 2>&1 &
           trap 'tail -30 /tmp/emu.log; adb emu kill || true' EXIT
           emupid=$!
           sleep 6
           kill -0 "$emupid"
-          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 4; done'
+          adb devices -l
+          timeout 120 adb wait-for-device
+          for i in {1..45}; do if adb shell getprop sys.boot_completed | grep -q 1; then break; fi; sleep 3; done
+          adb devices -l
           sleep 7
           adb shell getprop ro.build.version.release
           adb shell getprop ro.build.version.sdk
