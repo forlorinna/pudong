@@ -1,0 +1,34 @@
+name: Assemble verified R3 release
+on:
+  push:
+    branches: [r3-delivery]
+    paths: ['r3/SHA256SUMS.txt']
+permissions:
+  contents: write
+jobs:
+  verify-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Join binary parts and verify checksums
+        working-directory: r3
+        run: |
+          set -euo pipefail
+          mkdir -p ../artifacts
+          cp SHA256SUMS.txt ../artifacts/
+          for f in Dual_Airports_Preview_R3.apk Dual_Airports_Preview_R3_preview1.apk R3_Project.zip R3_QA.zip; do
+            if compgen -G "$f.part*" >/dev/null; then
+              cat "$f".part* > "../artifacts/$f"
+            fi
+          done
+          cd ../artifacts
+          sha256sum --check --strict SHA256SUMS.txt
+      - name: Publish R3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create r3-preview --target main --title "双机场 R3 · Android ARM64 预览版" --prerelease --notes-file r3/notes.md artifacts/*
