@@ -6,6 +6,10 @@ permissions:
   contents: read
 jobs:
   install:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["android-37.0;google_apis", "android-37.2;google_apis_ps16k"]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -23,9 +27,7 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
           sdkmanager --list > /tmp/sdklist
           grep 'system-images;android-37' /tmp/sdklist | head -40
-          img=$(awk '/system-images;android-37;google_apis;x86_64 /{print $1;exit}' /tmp/sdklist)
-          if [[ -z "$img" ]]; then img=$(awk '/system-images;android-37;google_apis_playstore;x86_64 /{print $1;exit}' /tmp/sdklist); fi
-          test -n "$img"
+          img="system-images;${{ matrix.image }};x86_64"
           echo "$img"
           sdkmanager "emulator" "$img" > /tmp/sdklog || { tail -c 1500 /tmp/sdklog; exit 1; }
           echo no | avdmanager create avd --name check37 -k "$img" --force
@@ -45,7 +47,7 @@ jobs:
           clean=$?
           echo "R3 clean status $clean"
           adb shell dumpsys package "$pkg" | grep -E 'versionCode=|versionName=|primaryCpuAbi'
-          if [[ "$clean" == 0 ]]; then adb uninstall "$pkg"; fi
+          if [[ "$clean" == 0 ]]; then adb shell am start -W -n "$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d "\r")"; sleep 5; adb shell pidof "$pkg"; adb shell am force-stop "$pkg"; adb uninstall "$pkg"; fi
           adb install --no-streaming Dual_Airports_Preview_R2.apk
           base=$?
           echo "R2 status $base"
