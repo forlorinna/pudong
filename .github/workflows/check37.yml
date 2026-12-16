@@ -1,0 +1,57 @@
+name: Android 17 package installation test
+on:
+  push:
+    branches: [r3-api37-check]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify published APKs
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          curl -fsSL --retry 3 https://github.com/forlorinna/pudong/releases/download/r3-preview/Dual_Airports_Preview_R3.apk -o R3.apk
+          echo '3d286331d03db45fa1ada1596b7b691d6dc8b508e4467bac44ba8fc9a2a3d370  R3.apk' | sha256sum -c -
+      - name: Provision Android 17
+        run: |
+          sudo chmod 666 /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
+          sdkmanager --list > /tmp/sdklist
+          grep 'system-images;android-37' /tmp/sdklist | head -40
+          img=$(awk '/system-images;android-37;google_apis;x86_64 /{print $1;exit}' /tmp/sdklist)
+          if [[ -z "$img" ]]; then img=$(awk '/system-images;android-37;google_apis_playstore;x86_64 /{print $1;exit}' /tmp/sdklist); fi
+          test -n "$img"
+          echo "$img"
+          sdkmanager "emulator" "$img" > /tmp/sdklog || { tail -c 1500 /tmp/sdklog; exit 1; }
+          echo no | avdmanager create avd --name check37 -k "$img" --force
+      - name: Install R3 clean, then upgrade from R2
+        run: |
+          "$ANDROID_HOME/emulator/emulator" -avd check37 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 -cores 2 >/tmp/emu.log 2>&1 &
+          trap 'tail -30 /tmp/emu.log; adb emu kill || true' EXIT
+          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 4; done'
+          sleep 7
+          adb shell getprop ro.build.version.release
+          adb shell getprop ro.build.version.sdk
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getconf PAGE_SIZE
+          pkg=org.airfieldatlas.dualairports.r2
+          set +e
+          adb install --no-streaming R3.apk
+          clean=$?
+          echo "R3 clean status $clean"
+          adb shell dumpsys package "$pkg" | grep -E 'versionCode=|versionName=|primaryCpuAbi'
+          if [[ "$clean" == 0 ]]; then adb uninstall "$pkg"; fi
+          adb install --no-streaming Dual_Airports_Preview_R2.apk
+          base=$?
+          echo "R2 status $base"
+          adb install -r --no-streaming R3.apk
+          upgrade=$?
+          echo "R3 update status $upgrade"
+          adb shell dumpsys package "$pkg" | grep -E 'versionCode=|versionName=|primaryCpuAbi'
+          adb logcat -d -b system | grep -iE 'INSTALL_FAILED|INSTALL_PARSE|airfieldatlas' | tail -20
+          exit $((clean+base+upgrade))
