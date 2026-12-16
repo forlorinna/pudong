@@ -1,28 +1,11 @@
 name: Dual Airports R4 preview
 on:
   push:
-    branches: [r4-hero]
+    branches: [r4-hero-android]
 permissions:
   contents: read
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Release signed APK
-        working-directory: r4
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cat part* > Dual_Airports_Preview_R4_hero.apk
-          sha256sum -c SHA256SUMS.txt
-          gh release create r4-hero Dual_Airports_Preview_R4_hero.apk SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "Dual Airports r4-hero" --notes "ARM64 · offline internal preview. Artistic simulation. See SHA256SUMS.txt."
   install:
-    needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -34,6 +17,7 @@ jobs:
           cat part* > Dual_Airports_Preview_R4_hero.apk
           sha256sum -c SHA256SUMS.txt
           cp Dual_Airports_Preview_R4_hero.apk ../R4.apk
+          cd ..
           curl -fsSL --retry 3 https://github.com/forlorinna/pudong/releases/download/r3-preview/Dual_Airports_Preview_R3.apk -o R3.apk
           echo '3d286331d03db45fa1ada1596b7b691d6dc8b508e4467bac44ba8fc9a2a3d370  R3.apk' | sha256sum -c -
       - name: Provision Android 17
