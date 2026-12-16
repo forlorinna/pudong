@@ -1,7 +1,7 @@
 name: Dual Airports R4 preview
 on:
   push:
-    branches: [r4-immersion]
+    branches: [r4-android17]
 permissions:
   contents: read
 jobs:
@@ -18,9 +18,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat part* > Dual_Airports_Preview_R4.apk
+          cat part* > base.apk
+          python3 join.py
           sha256sum -c SHA256SUMS.txt
-          gh release create r4-immersion Dual_Airports_Preview_R4.apk SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "Dual Airports r4-immersion" --notes "ARM64 · offline internal preview. Artistic simulation. See SHA256SUMS.txt."
+          gh release create r4-android17 Dual_Airports_Preview_R4.apk SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "Dual Airports r4-android17" --notes "ARM64 · offline internal preview. Artistic simulation. See SHA256SUMS.txt."
   install:
     needs: release
     runs-on: ubuntu-latest
@@ -31,7 +32,8 @@ jobs:
           persist-credentials: false
       - run: |
           cd r4
-          cat part* > Dual_Airports_Preview_R4.apk
+          cat part* > base.apk
+          python3 join.py
           sha256sum -c SHA256SUMS.txt
           cp Dual_Airports_Preview_R4.apk ../R4.apk
           cd ..
@@ -81,21 +83,42 @@ jobs:
           adb install --no-streaming R3.apk
           adb install -r --no-streaming R4.apk
           adb shell dumpsys package "$pkg" | grep -E 'versionCode=|versionName=|primaryCpuAbi'
-          adb shell wm size 1280x720
+          adb shell wm size 720x1280
+          adb shell wm density 260
+          adb shell input keyevent 82
+          adb logcat -c
+          photo() {
+            adb shell screencap -p /sdcard/frame.png
+            adb pull /sdcard/frame.png "$1.png"
+            file "$1.png"
+          }
           adb shell am start -W -n "$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
-          sleep 22
-          adb exec-out screencap -p > menu.png
+          sleep 17
+          photo menu
           adb shell input tap 352 300
-          sleep 60
-          adb exec-out screencap -p > hall.png
+          sleep 46
+          photo hall
           adb shell input tap 119 250
           sleep 18
-          adb exec-out screencap -p > garden.png
+          photo garden
           adb shell input tap 90 54
           sleep 5
           adb shell input tap 904 300
-          sleep 55
-          adb exec-out screencap -p > pudong.png
+          sleep 45
+          photo pudong
+          adb logcat -d | grep -Ei 'LOADED |STREAM arch|godot.*error:|UNIFORM_VECTORS|OpenGL API' | tail -55 || true
+          python3 -m pip -q install pillow
+          python3 - <<'PY'
+          from PIL import Image
+          import base64,io,glob
+          for n in glob.glob('*.png'):
+           img=Image.open(n).convert('RGB')
+           print(n,img.size,img.getextrema())
+           img.thumbnail((840,480))
+           f=io.BytesIO();img.save(f,'JPEG',quality=88)
+           data=base64.b64encode(f.getvalue()).decode()
+           for i in range(0,len(data),3500):print('FRAME4',n,i,data[i:i+3500])
+          PY
           adb logcat -b crash -d | tail -60
           adb shell pidof "$pkg"
           adb logcat -d | grep -Ei 'godot|airfieldatlas' | tail -50
