@@ -30,11 +30,24 @@ jobs:
           img="system-images;${{ matrix.image }};x86_64"
           echo "$img"
           sdkmanager "emulator" "$img" > /tmp/sdklog || { tail -c 1500 /tmp/sdklog; exit 1; }
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --name check37 -k "$img" --force
+          avdmanager list avd
+          if [[ ! -f "$ANDROID_AVD_HOME/check37.ini" ]]; then
+            ini=$(find "$HOME" "$RUNNER_TEMP" "$ANDROID_HOME" -name check37.ini -print -quit)
+            test -f "$ini"
+            cp "$ini" "$ANDROID_AVD_HOME/"
+          fi
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
       - name: Install R3 clean, then upgrade from R2
         run: |
-          "$ANDROID_HOME/emulator/emulator" -avd check37 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 -cores 2 >/tmp/emu.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd check37 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -memory 3072 -cores 2 >/tmp/emu.log 2>&1 &
           trap 'tail -30 /tmp/emu.log; adb emu kill || true' EXIT
+          emupid=$!
+          sleep 6
+          kill -0 "$emupid"
           timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 4; done'
           sleep 7
           adb shell getprop ro.build.version.release
