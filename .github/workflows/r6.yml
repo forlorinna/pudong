@@ -1,7 +1,7 @@
 name: Dual Airports R6 KLIA
 on:
   push:
-    branches: [r6-screen-v10]
+    branches: [r6-frame-v10]
 permissions:
   contents: read
 jobs:
@@ -69,8 +69,15 @@ jobs:
           sleep 45
           photo menu
           adb shell input tap 352 300
-          sleep 108
-          photo hall
+          sleep 110
+          for i in {1..12}; do
+            photo hall
+            bytes=$(stat -c %s hall.png)
+            echo "Observed $bytes bytes"
+            if [ "$bytes" -gt 170000 ]; then break; fi
+            adb shell pidof "$pkg"
+            sleep 25
+          done
           adb shell pidof "$pkg"
           adb logcat -d | grep -E 'LOADED KLIA|STOREY |SCRIPT ERROR|FATAL EXCEPTION' | tail -20 || true
           adb logcat -b crash -d | tail -32
