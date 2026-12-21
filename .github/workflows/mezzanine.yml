@@ -1,13 +1,13 @@
 name: Dual Airports R5.2 KLIA
 on:
   push:
-    branches: [r52-review-v9]
+    branches: [r52-screen-v9]
 permissions:
   contents: read
 jobs:
   install:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 19
     steps:
       - name: Check released APK
         run: |
@@ -66,32 +66,41 @@ jobs:
             file "$1.png"
           }
           adb shell am start -W -n "$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
-          sleep 44
-          photo menu
-          adb shell input tap 352 300
-          wait_scene() {
-            for i in {1..70}; do
-              if adb logcat -d -s godot:I | grep "LOADED $1 " >/dev/null; then break; fi
-              sleep 3
-            done
-            sleep 26
-          }
-          wait_scene KLIA
-          photo initial
-          adb shell input tap 100 187
-          sleep 10
-          adb shell input tap 460 326
-          sleep 10
-          photo picker
-          adb shell input tap 810 396
-          sleep 22
-          photo mezzanine
-          adb shell input tap 90 54
-          sleep 18
-          photo select
-          adb shell input tap 904 300
-          wait_scene PVG
-          photo pudong
+          python3 -m pip -q install pillow
+          python3 - <<'PY'
+          from PIL import Image,ImageChops,ImageStat
+          import subprocess,io,time
+          def teal(im,x,y):
+           r,g,b=im.getpixel((x,y))
+           return g-r>66 and g>158 and b>130
+          home=lambda im:teal(im,506,476) and teal(im,1144,472)
+          play=lambda im:teal(im,164,52) and teal(im,178,60)
+          modal=lambda im:teal(im,316,324) and teal(im,597,330)
+          def wait(name,test,limit=210):
+           end=time.time()+limit
+           while True:
+            time.sleep(5)
+            im=Image.open(io.BytesIO(subprocess.check_output(['adb','exec-out','screencap','-p']))).convert('RGB').resize((1280,720))
+            if test(im) or time.time()>end:break
+           im.save(name+'.png')
+           print('OBSERVED',name,test(im),flush=True)
+           return im
+          def tap(x,y):
+           subprocess.run(['adb','shell','input','tap',str(x),str(y)],check=True)
+          wait('menu',home,65)
+          tap(515,475)
+          wait('initial',play)
+          tap(100,187)
+          m=wait('location',modal,85)
+          tap(460,326)
+          wait('picker',lambda im:modal(im) and ImageStat.Stat(ImageChops.difference(m,im).crop((280,113,990,271))).mean[0]>0.6,85)
+          tap(810,396)
+          wait('mezzanine',play,110)
+          tap(90,54)
+          wait('select',home,95)
+          tap(1115,475)
+          wait('pudong',play)
+          PY
           adb logcat -d | grep -Ei 'LOADED |STREAM arch|godot.*error:|UNIFORM_VECTORS|OpenGL API' | tail -55 || true
           python3 -m pip -q install pillow
           python3 - <<'PY'
