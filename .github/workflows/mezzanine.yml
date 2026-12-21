@@ -1,0 +1,119 @@
+name: Dual Airports R5.2 KLIA
+on:
+  push:
+    branches: [r52-review-v9]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check released APK
+        run: |
+          curl -fsSL --retry 3 https://github.com/forlorinna/pudong/releases/download/r52-klia-v9/Dual_Airports_Preview_R5.2_HERO.apk -o R4.apk
+          echo 'cfb964c2ad863755cf9a3a395e5b32de6f7b5d1862ecb107406a56f23a952f90  R4.apk' | sha256sum -c -
+      - name: Provision Android 17
+        run: |
+          sudo chmod 666 /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
+          sdkmanager --list > /tmp/sdklist
+          grep 'system-images;android-37' /tmp/sdklist | head -40
+          img="system-images;android-37.0;google_apis;x86_64"
+          echo "$img"
+          sdkmanager "emulator" "$img" > /tmp/sdklog || { tail -c 1500 /tmp/sdklog; exit 1; }
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --name check37 -k "$img" --force
+          avdmanager list avd
+          if [[ ! -f "$ANDROID_AVD_HOME/check37.ini" ]]; then
+            ini=$(find "$HOME" "$RUNNER_TEMP" "$ANDROID_HOME" -name check37.ini -print -quit)
+            test -f "$ini"
+            cp "$ini" "$ANDROID_AVD_HOME/"
+          fi
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+      - name: Fresh install and check mezzanine
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb version
+          adb start-server
+          adb devices
+          "$ANDROID_HOME/emulator/emulator" -avd check37 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -feature Vulkan -memory 3072 -cores 2 >/tmp/emu.log 2>&1 &
+          trap 'tail -30 /tmp/emu.log; adb emu kill || true' EXIT
+          emupid=$!
+          sleep 6
+          kill -0 "$emupid"
+          adb devices -l
+          timeout 120 adb wait-for-device
+          for i in {1..45}; do if adb shell getprop sys.boot_completed | grep -q 1; then break; fi; sleep 3; done
+          adb devices -l
+          sleep 7
+          adb shell getprop ro.build.version.release
+          adb shell getprop ro.build.version.sdk
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getconf PAGE_SIZE
+          pkg=org.airfieldatlas.dualairports.r2
+          adb install -r --no-streaming R4.apk
+          adb shell dumpsys package "$pkg" | grep -E 'versionCode=|versionName=|primaryCpuAbi'
+          adb shell wm size 720x1280
+          adb shell wm density 260
+          adb shell input keyevent 82
+          adb logcat -c
+          photo() {
+            adb shell screencap -p /sdcard/frame.png
+            adb pull /sdcard/frame.png "$1.png"
+            file "$1.png"
+          }
+          adb shell am start -W -n "$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
+          sleep 44
+          photo menu
+          adb shell input tap 352 300
+          wait_scene() {
+            for i in {1..70}; do
+              if adb logcat -d -s godot:I | grep "LOADED $1 " >/dev/null; then break; fi
+              sleep 3
+            done
+            sleep 26
+          }
+          wait_scene KLIA
+          photo initial
+          adb shell input tap 100 187
+          sleep 10
+          adb shell input tap 460 326
+          sleep 10
+          photo picker
+          adb shell input tap 810 396
+          sleep 22
+          photo mezzanine
+          adb shell input tap 90 54
+          sleep 18
+          photo select
+          adb shell input tap 904 300
+          wait_scene PVG
+          photo pudong
+          adb logcat -d | grep -Ei 'LOADED |STREAM arch|godot.*error:|UNIFORM_VECTORS|OpenGL API' | tail -55 || true
+          python3 -m pip -q install pillow
+          python3 - <<'PY'
+          from PIL import Image
+          import base64,io,glob
+          frames=set()
+          for n in glob.glob('*.png'):
+           img=Image.open(n).convert('RGB')
+           print(n,img.size,img.getextrema())
+           if n.startswith('L') and max(a-b for b,a in img.getextrema())>35:
+            frames.add(hash(img.resize((40,24)).tobytes()))
+           img.thumbnail((840,480))
+           f=io.BytesIO();img.save(f,'JPEG',quality=88)
+           data=base64.b64encode(f.getvalue()).decode()
+           for i in range(0,len(data),3500):print('FRAME4',n,i,data[i:i+3500])
+
+          PY
+          adb logcat -b crash -d | tail -60
+          adb shell pidof "$pkg"
+          adb logcat -d | grep -Ei 'godot|airfieldatlas' | tail -50
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview-images
+          path: '*.png'
