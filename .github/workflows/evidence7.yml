@@ -1,0 +1,18 @@
+name: R7 playback
+on:
+  push:
+    branches: [r7-evidence-v11]
+permissions:
+  contents: write
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sha256sum -c R7_Evidence_SHA256.txt
+          gh release upload r7-klia-v11 R7_KLIA_Tour.mp4 R7_GLB.tar.zst R7_Evidence_SHA256.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
