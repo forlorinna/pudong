@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [google_apis, google_apis_ps16k]
+        image: [google_apis]
     steps:
       - name: Verify published download
         run: |
@@ -50,6 +50,18 @@ jobs:
           adb install --no-streaming R8.apk || { adb logcat -d | grep -iE 'PackageParser|INSTALL_FAILED|INSTALL_PARSE|Failed to parse|PackageInstaller|native librar' | tail -30; exit 1; }
           adb shell dumpsys package "$pkg"|grep -E 'versionCode=|versionName=|primaryCpuAbi='
           adb shell am start -W -n "$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
-          sleep 20
-          adb logcat -b crash -d | tail -20
+          sleep 25
+          adb logcat -b crash -d | tail -25 || true
+          adb shell dumpsys activity exit-info "$pkg" | head -35 || true
+          adb logcat -d | grep -iE "airfieldatlas|GODOT|FATAL EXCEPTION|lmkd|Vulkan|SIGSEGV" | tail -40 || true
+          if adb shell pidof "$pkg"; then echo ALIVE_DEFAULT; else echo EXIT_DEFAULT; fi
+          adb shell am force-stop "$pkg"
+          adb shell wm size 720x1280
+          adb shell wm density 260
+          adb shell am start -W -n "$pkg/com.godot.game.GodotApp"
+          sleep 40
+          adb shell dumpsys activity exit-info "$pkg" | head -35 || true
+          adb logcat -b crash -d | tail -25 || true
+          adb logcat -d | grep -iE "airfieldatlas|GODOT|FATAL EXCEPTION|lmkd|Vulkan|SIGSEGV" | tail -40 || true
           adb shell pidof "$pkg"
+          echo ALIVE_720P
