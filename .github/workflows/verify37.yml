@@ -20,18 +20,18 @@ jobs:
       - name: Android 17 pristine device
         run: |
           sudo setfacl -m u:"$(id -un)":rw /dev/kvm || sudo chown "$(id -u)" /dev/kvm
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           img="system-images;android-37.0;${{ matrix.image }};x86_64"
-          sdkmanager "emulator" "$img" > /tmp/sdklog || { tail -c 1200 /tmp/sdklog; exit 1; }
+          sdkmanager "platform-tools" "emulator" "$img" > /tmp/sdklog || { tail -c 1200 /tmp/sdklog; exit 1; }
           echo no | avdmanager create avd -n test37 -k "$img" --force
           if [[ ! -f "$ANDROID_AVD_HOME/test37.ini" ]]; then
             ini=$(find "$HOME" "$RUNNER_TEMP" "$ANDROID_HOME" -name test37.ini -print -quit)
             test -f "$ini"
             cp "$ini" "$ANDROID_AVD_HOME/"
           fi
-          emulator -avd test37 -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 2 > /tmp/boot 2>&1 &
+          emulator -avd test37 -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader -memory 4096 -cores 2 > /tmp/boot 2>&1 &
           emulator_pid=$!
           adb start-server
           for i in {1..120}; do
