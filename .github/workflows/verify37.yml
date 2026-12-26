@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [google_apis]
+        image: [google_apis, google_apis_ps16k]
     steps:
       - name: Verify published download
         run: |
@@ -58,7 +58,7 @@ jobs:
           adb shell am force-stop "$pkg"
           adb shell wm size 720x1280
           adb shell wm density 260
-          adb shell am start -W -n "$pkg/com.godot.game.GodotApp"
+          adb shell am start -W -n "$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
           sleep 40
           adb shell dumpsys activity exit-info "$pkg" | head -35 || true
           adb logcat -b crash -d | tail -25 || true
