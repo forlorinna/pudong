@@ -1,0 +1,127 @@
+name: Dual Airports R8 KLIA
+on:
+  push:
+    branches: [r8-structure-v12]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Release signed APK
+        working-directory: r8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/forlorinna/pudong/releases/download/r7-klia-v11/Dual_Airports_Preview_R7_KLIA.apk -o base.apk
+          echo '6a69e794194840aa465fa26f0ac2ec2dd4ac06851b5b8ddf257e1a1c3fcc3882  base.apk' | sha256sum -c -
+          python3 join.py
+          sha256sum -c SHA256SUMS.txt
+          gh release create r8-structure-v12 Dual_Airports_Preview_R8_Structure.apk SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title "Dual Airports r8-structure-v12" --notes "ARM64 · offline internal preview. Artistic simulation. See SHA256SUMS.txt."
+  install:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cd r8
+          curl -fsSL --retry 3 https://github.com/forlorinna/pudong/releases/download/r7-klia-v11/Dual_Airports_Preview_R7_KLIA.apk -o base.apk
+          echo '6a69e794194840aa465fa26f0ac2ec2dd4ac06851b5b8ddf257e1a1c3fcc3882  base.apk' | sha256sum -c -
+          python3 join.py
+          sha256sum -c SHA256SUMS.txt
+          cp Dual_Airports_Preview_R8_Structure.apk ../R4.apk
+          cp base.apk ../R3.apk
+      - name: Provision Android 17
+        run: |
+          sudo chmod 666 /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
+          sdkmanager --list > /tmp/sdklist
+          grep 'system-images;android-37' /tmp/sdklist | head -40
+          img="system-images;android-37.0;google_apis;x86_64"
+          echo "$img"
+          sdkmanager "emulator" "$img" > /tmp/sdklog || { tail -c 1500 /tmp/sdklog; exit 1; }
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --name check37 -k "$img" --force
+          avdmanager list avd
+          if [[ ! -f "$ANDROID_AVD_HOME/check37.ini" ]]; then
+            ini=$(find "$HOME" "$RUNNER_TEMP" "$ANDROID_HOME" -name check37.ini -print -quit)
+            test -f "$ini"
+            cp "$ini" "$ANDROID_AVD_HOME/"
+          fi
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+      - name: Upgrade from R7 and launch
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb version
+          adb start-server
+          adb devices
+          "$ANDROID_HOME/emulator/emulator" -avd check37 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -feature Vulkan -memory 3072 -cores 2 >/tmp/emu.log 2>&1 &
+          trap 'tail -30 /tmp/emu.log; adb emu kill || true' EXIT
+          emupid=$!
+          sleep 6
+          kill -0 "$emupid"
+          adb devices -l
+          timeout 120 adb wait-for-device
+          for i in {1..45}; do if adb shell getprop sys.boot_completed | grep -q 1; then break; fi; sleep 3; done
+          adb devices -l
+          sleep 7
+          adb shell getprop ro.build.version.release
+          adb shell getprop ro.build.version.sdk
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getconf PAGE_SIZE
+          pkg=org.airfieldatlas.dualairports.r2
+          adb install --no-streaming R3.apk
+          adb install -r --no-streaming R4.apk
+          adb shell dumpsys package "$pkg" | grep -E 'versionCode=|versionName=|primaryCpuAbi'
+          adb shell wm size 720x1280
+          adb shell wm density 260
+          adb shell input keyevent 82
+          adb logcat -c
+          photo() {
+            adb shell screencap -p /sdcard/frame.png
+            adb pull /sdcard/frame.png "$1.png"
+            file "$1.png"
+          }
+          adb shell am start -W -n "$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
+          sleep 45
+          photo menu
+          adb shell input tap 352 300
+          sleep 110
+          python3 -m pip install -q pillow
+          for n in {1..8}; do
+            photo hall
+            if [ "$(stat -c %s hall.png)" -gt 150000 ];then break; fi
+            sleep 15
+          done
+          adb shell pidof "$pkg"
+          adb shell input tap 100 307
+          sleep 24
+          photo rail
+          adb shell input tap 810 325
+          sleep 34
+          photo trip
+          adb logcat -d | grep -E 'LOADED KLIA|R8 ASSET|R8 VAULT|SCRIPT ERROR|FATAL EXCEPTION' | tail -15 || true
+          adb logcat -b crash -d | tail -25
+          python3 - <<'SCRIPT'
+          from PIL import Image
+          from io import BytesIO
+          import base64
+          for n in ['hall','rail','trip']:
+           im=Image.open(n+'.png').convert('RGB')
+           im.thumbnail((800,450))
+           out=BytesIO()
+           im.save(out,'JPEG',quality=85)
+           data=base64.b64encode(out.getvalue()).decode()
+           for i in range(0,len(data),3200):
+            print('SEVEN',n,i,data[i:i+3200])
+          SCRIPT
