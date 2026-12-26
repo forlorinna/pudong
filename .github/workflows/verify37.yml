@@ -1,0 +1,55 @@
+name: R8 release / Android 17 clean install
+on:
+  push:
+    branches: [r8-verify-api37-v12]
+permissions:
+  contents: read
+jobs:
+  fresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [google_apis, google_apis_ps16k]
+    steps:
+      - name: Verify published download
+        run: |
+          curl --retry 3 -fLsS https://github.com/forlorinna/pudong/releases/download/r8-structure-v12/Dual_Airports_Preview_R8_Structure.apk -o R8.apk
+          echo "a1eb45653ed029b0ec1b646521a5d809a3e1a80abf7b78cb94200ea3ecfea820  R8.apk" | sha256sum -c -
+      - name: Android 17 pristine device
+        run: |
+          sudo setfacl -m u:"$(id -un)":rw /dev/kvm || sudo chown "$(id -u)" /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          img="system-images;android-37.0;${{ matrix.image }};x86_64"
+          sdkmanager "emulator" "$img" > /tmp/sdklog || { tail -c 1200 /tmp/sdklog; exit 1; }
+          echo no | avdmanager create avd -n test37 -k "$img" --force
+          if [[ ! -f "$ANDROID_AVD_HOME/test37.ini" ]]; then
+            ini=$(find "$HOME" "$RUNNER_TEMP" "$ANDROID_HOME" -name test37.ini -print -quit)
+            test -f "$ini"
+            cp "$ini" "$ANDROID_AVD_HOME/"
+          fi
+          emulator -avd test37 -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 2 > /tmp/boot 2>&1 &
+          emulator_pid=$!
+          adb start-server
+          for i in {1..120}; do
+            if ! kill -0 "$emulator_pid"; then tail -50 /tmp/boot; exit 1; fi
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          echo API=$(adb shell getprop ro.build.version.sdk)
+          echo ABIS=$(adb shell getprop ro.product.cpu.abilist)
+          echo PAGE_BYTES=$(adb shell getconf PAGE_SIZE)
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 37
+          pkg=org.airfieldatlas.dualairports.r2
+          if adb shell pm list packages | grep -F "$pkg";then exit 1;fi
+          adb shell input keyevent 82
+          adb logcat -c
+          adb install --no-streaming R8.apk || { adb logcat -d | grep -iE 'PackageParser|INSTALL_FAILED|INSTALL_PARSE|Failed to parse|PackageInstaller|native librar' | tail -30; exit 1; }
+          adb shell dumpsys package "$pkg"|grep -E 'versionCode=|versionName=|primaryCpuAbi='
+          adb shell am start -W -n "$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
+          sleep 20
+          adb logcat -b crash -d | tail -20
+          adb shell pidof "$pkg"
